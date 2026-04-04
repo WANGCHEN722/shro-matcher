@@ -2,8 +2,12 @@ use memoize::memoize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
+use std::iter::repeat_n;
+use tabled::builder::Builder;
+use tabled::settings::{Modify, object::Cell};
 
-const MENTOR_MAX_INTERVIEWS: usize = 8;
+const MENTOR_MAX_INTERVIEWS: usize = 2;
+const ITER_TOL: f64 = 1e-8;
 
 type TimeSlot = usize;
 
@@ -20,7 +24,7 @@ fn harmonic(n: usize) -> f64 {
     if n == 0 {
         0.0
     } else {
-        harmonic(n - 1) + (n as f64).powi(-1)
+        harmonic(n - 1) + 1.0 / (n as f64)
     }
 }
 
@@ -37,6 +41,10 @@ impl Mentor {
             max_groups,
             max_people,
         }
+    }
+
+    pub fn available(&self) -> &BTreeSet<TimeSlot> {
+        &self.available_slots
     }
 }
 
@@ -93,6 +101,31 @@ impl fmt::Display for ScheduleError {
 
 impl Error for ScheduleError {}
 
+pub struct Objective {
+    candidate_welfare: f64,
+    entropy: f64,
+    std: f64,
+    top_slot_welfare: f64,
+}
+
+impl Objective {
+    pub fn calculate(&self, top_slot_per_bit: f64, top_slot_per_interview_range: f64) -> f64 {
+        self.candidate_welfare + top_slot_per_bit * self.top_slot_welfare * self.entropy
+            - top_slot_per_interview_range * self.top_slot_welfare * self.std
+    }
+}
+
+impl fmt::Display for Objective {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Candidate Utility: {:.3}\nTemporal Entropy: {:.3} bits\nMentor Schedule Range Sum: {:.3} interviews",
+            self.candidate_welfare, self.entropy, self.std
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Schedule<'a> {
     interviews: HashMap<(&'a Mentor, &'a Group<'a>), TimeSlot>,
 
@@ -105,6 +138,63 @@ impl<'a> Default for Schedule<'a> {
     }
 }
 
+impl fmt::Display for Schedule<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut grp: Vec<String> = self.group_slots.keys().map(|g| g.name.clone()).collect();
+        grp.sort();
+        let mut ment: Vec<String> = self.mentor_slots.keys().map(|m| m.name.clone()).collect();
+        ment.sort();
+        grp.extend(ment);
+
+        let mut init_data = vec!["Time Slot".to_string()];
+        init_data.extend(grp);
+
+        let grp_ind: HashMap<String, usize> = init_data
+            .iter()
+            .enumerate()
+            .map(|(a, b)| (b.clone(), a))
+            .collect();
+
+        let mut build = Builder::default();
+        let l = init_data.len() - 1;
+        build.push_record(init_data);
+
+        for i in self.min()..=self.max() {
+            let mut row = vec![format!("{}", i)];
+            row.extend(repeat_n(String::new(), l));
+            build.push_record(row);
+        }
+
+        let mut table = build.build();
+        for ((ment, grp), time) in &self.interviews {
+            table.with(
+                Modify::new(Cell::new(
+                    time + 1 - self.min(),
+                    *grp_ind.get(&ment.name).unwrap(),
+                ))
+                .with(grp.name.clone()),
+            );
+            table.with(
+                Modify::new(Cell::new(
+                    time + 1 - self.min(),
+                    *grp_ind.get(&grp.name).unwrap(),
+                ))
+                .with(ment.name.clone()),
+            );
+        }
+
+        write!(f, "{}", table)
+    }
+}
+
+fn atkinson(value: f64, ineq: f64) -> f64 {
+    if ineq != 1.0 {
+        value.powf(1.0 - ineq) / (1.0 - ineq)
+    } else {
+        value.ln()
+    }
+}
+
 impl<'a> Schedule<'a> {
     pub fn new() -> Self {
         Self {
@@ -112,6 +202,22 @@ impl<'a> Schedule<'a> {
             mentor_slots: HashMap::new(),
             group_slots: HashMap::new(),
         }
+    }
+
+    pub fn empty_with(mentors: &'a [Mentor], groups: &'a [Group<'a>]) -> Self {
+        Self {
+            interviews: HashMap::new(),
+            mentor_slots: mentors.iter().map(|m| (m, HashSet::new())).collect(),
+            group_slots: groups.iter().map(|g| (g, HashSet::new())).collect(),
+        }
+    }
+
+    pub fn max(&self) -> usize {
+        *self.interviews.values().max().unwrap_or(&0)
+    }
+
+    pub fn min(&self) -> usize {
+        *self.interviews.values().min().unwrap_or(&0)
     }
 
     pub fn assign(
@@ -136,23 +242,22 @@ impl<'a> Schedule<'a> {
             return Err(ScheduleError::MentorConflict);
         }
 
-        let prev_time = self.interviews.get(&(mentor, group));
+        if self.mentor_slots.get(mentor).unwrap().len() >= MENTOR_MAX_INTERVIEWS {
+            return Err(ScheduleError::MentorOverSubscribed);
+        }
+
+        let prev = self.interviews.insert((mentor, group), time);
         // remove previous scheduled time
-        if let Some(t) = prev_time {
-            self.group_slots.get_mut(&group).unwrap().remove(t);
-            self.mentor_slots.get_mut(&mentor).unwrap().remove(t);
-        } else {
-            // check if mentor is overbooked
-            if self.mentor_slots.get(mentor).unwrap().len() >= MENTOR_MAX_INTERVIEWS {
-                return Err(ScheduleError::MentorOverSubscribed);
-            }
+        if let Some(t) = prev {
+            self.group_slots.get_mut(&group).unwrap().remove(&t);
+            self.mentor_slots.get_mut(&mentor).unwrap().remove(&t);
         }
 
         // schedule new time slot
         self.group_slots.get_mut(&group).unwrap().insert(time);
         self.mentor_slots.get_mut(&mentor).unwrap().insert(time);
 
-        Ok(prev_time.copied())
+        Ok(prev)
     }
 
     pub fn unassign(&mut self, mentor: &'a Mentor, group: &'a Group<'a>) -> Option<TimeSlot> {
@@ -169,28 +274,86 @@ impl<'a> Schedule<'a> {
         self.interviews.get(&(mentor, group)).copied()
     }
 
-    fn mentor_group_load(&self, mentor: &'a Mentor) -> usize {
-        self.mentor_slots.get(&mentor).map(|s| s.len()).unwrap_or(0)
-    }
+    pub fn objective(&self, base_accept_prob: f64, ineq_aversion: f64) -> Objective {
+        let clearing = self.clearing_probs(base_accept_prob);
+        let max_util = harmonic(self.mentor_slots.len());
 
-    fn mentor_people_load(&self, mentor: &'a Mentor) -> usize {
-        let mut out = 0;
-
-        for (ment, grp) in self.interviews.keys() {
-            if *ment != mentor {
-                continue;
+        let mut util = 0.0;
+        for grp in self.group_slots.keys() {
+            let mut reject_prob = 1.0;
+            let mut this_util = 0.0;
+            for (i, ment) in grp.mentor_rank.iter().enumerate() {
+                if self.interviews.contains_key(&(*ment, *grp)) {
+                    let accept = *clearing.get(ment).unwrap_or(&0.0);
+                    this_util += accept * reject_prob * (max_util - harmonic(i));
+                    reject_prob *= 1.0 - accept;
+                }
             }
-            out += grp.size
+            util += atkinson(this_util, ineq_aversion);
         }
 
-        out
+        Objective {
+            candidate_welfare: util,
+            entropy: self.temporal_entropy(),
+            std: self.mentors_temporal_range(),
+            top_slot_welfare: atkinson(max_util, ineq_aversion),
+        }
     }
 
     fn clearing_probs(&self, base_prob: f64) -> HashMap<&'a Mentor, f64> {
-        
+        let mut mentor_match = HashMap::new();
+        for &(ment, grp) in self.interviews.keys() {
+            mentor_match.entry(ment).or_insert(Vec::new()).push(grp);
+        }
 
+        let mut probs: HashMap<&Mentor, f64> = mentor_match
+            .iter()
+            .map(|(k, v)| {
+                (*k, {
+                    base_prob
+                        .min(k.max_groups as f64 / v.len() as f64)
+                        .min(k.max_people as f64 / v.iter().map(|g| g.size).sum::<usize>() as f64)
+                })
+            })
+            .collect();
 
-        todo!()
+        loop {
+            let mut all_updated = true;
+            let owner: Vec<&Mentor> = probs.keys().copied().collect();
+            for ment in owner {
+                let old = *probs.get(&ment).unwrap();
+
+                let mut demand = 0.0;
+                let mut people_demand = 0.0;
+
+                for grp in mentor_match.get(&ment).unwrap() {
+                    let reach: f64 = grp
+                        .mentor_rank
+                        .iter()
+                        .take_while(|&&m| m != ment)
+                        .map(|m| 1.0 - probs.get(m).unwrap_or(&0.0))
+                        .product();
+                    demand += reach;
+                    people_demand += grp.size as f64 * reach;
+                }
+
+                let new_prob = base_prob
+                    .min(ment.max_groups as f64 / demand)
+                    .min(ment.max_people as f64 / people_demand);
+
+                if (new_prob - old).abs() > ITER_TOL {
+                    all_updated = false;
+                }
+
+                probs.insert(ment, new_prob);
+            }
+
+            if all_updated {
+                break;
+            }
+        }
+
+        probs
     }
 
     fn temporal_entropy(&self) -> f64 {
@@ -206,18 +369,15 @@ impl<'a> Schedule<'a> {
             .sum()
     }
 
-    fn mentors_temporal_std(&self) -> f64 {
+    fn mentors_temporal_range(&self) -> f64 {
         self.mentor_slots
             .values()
             .map(|times| {
-                let length = times.len() as f64;
-                let mean = times.iter().sum::<usize>() as f64 / length;
-                (times
-                    .iter()
-                    .map(|&s| (s as f64 - mean).powi(2))
-                    .sum::<f64>()
-                    / length)
-                    .sqrt()
+                let o = times.iter().fold(None, |opt, &s| {
+                    let (max, min) = opt.unwrap_or((0, usize::MAX));
+                    Some((max.max(s), min.min(s)))
+                });
+                o.map(|(max, min)| max - min + 1).unwrap_or(0) as f64
             })
             .sum()
     }

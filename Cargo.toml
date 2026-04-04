@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 "memoize" = "0.6"
+"rand" = "0.10"
+"tabled" = "0.20"

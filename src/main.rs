@@ -8,16 +8,16 @@ fn main() {
 
     let mentors = [
         Mentor::new("Alice".into(), &slots, 100, 300),
-        Mentor::new("Bob".into(), &slots, 1, 3),
-        Mentor::new("Charlie".into(), &slots, 3, 4),
+        Mentor::new("Bob".into(), &[0, 1, 2], 1, 3),
+        Mentor::new("Charlie".into(), &[0], 3, 4),
         Mentor::new("Daniel".into(), &slots, 1, 1),
     ];
 
     let groups = [
-        Group::new("Alpha".into(), 2, &[&mentors[0], &mentors[1], &mentors[2]]),
-        Group::new("Beta".into(), 1, &[&mentors[1], &mentors[0]]),
-        Group::new("Gamma".into(), 1, &[&mentors[0], &mentors[2]]),
-        Group::new("Delta".into(), 3, &[&mentors[3], &mentors[0]]),
+        Group::new("Alpha".into(), 2, [&mentors[0], &mentors[1], &mentors[2]]),
+        Group::new("Beta".into(), 1, [&mentors[1], &mentors[0]]),
+        Group::new("Gamma".into(), 1, [&mentors[0], &mentors[2]]),
+        Group::new("Delta".into(), 3, [&mentors[3], &mentors[0]]),
     ];
 
     let mut schedule = Schedule::empty_with(&mentors, &groups);

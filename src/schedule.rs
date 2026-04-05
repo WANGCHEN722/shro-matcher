@@ -28,16 +28,16 @@ fn harmonic(n: usize) -> f64 {
     }
 }
 
-impl Mentor {
+impl<'a> Mentor {
     pub fn new(
         name: String,
-        available_slots: &[TimeSlot],
+        available_slots: impl IntoIterator<Item = &'a TimeSlot>,
         max_groups: usize,
         max_people: usize,
     ) -> Self {
         Self {
             name,
-            available_slots: available_slots.iter().copied().collect(),
+            available_slots: available_slots.into_iter().copied().collect(),
             max_groups,
             max_people,
         }
@@ -62,11 +62,11 @@ pub struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
-    pub fn new(name: String, size: usize, rank: &[&'a Mentor]) -> Self {
+    pub fn new(name: String, size: usize, rank: impl IntoIterator<Item = &'a Mentor>) -> Self {
         Self {
             name,
             size,
-            mentor_rank: rank.to_vec(),
+            mentor_rank: rank.into_iter().collect(),
         }
     }
 }

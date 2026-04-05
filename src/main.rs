@@ -30,7 +30,10 @@ fn main() {
         .max()
         .unwrap_or(&0);
 
-    for (count, threshold) in (0..10_000_000).map(|s| (1.0f64 - 1e-6).powi(s)).enumerate() {
+    for (count, threshold) in (0..10_000_000)
+        .map(|s| 10.0 * (1.0f64 - 1e-6).powi(s))
+        .enumerate()
+    {
         // mutate the schedule
         let mut changed = false;
         let old = schedule.clone();
@@ -50,11 +53,11 @@ fn main() {
 
         let prev = old.objective(0.2, 1.0).calculate(4.0, 0.2);
         let new = schedule.objective(0.2, 1.0).calculate(4.0, 0.2);
-        if prev - new > threshold {
+        if new - prev < -threshold {
             schedule = old;
         }
 
-        if new > prev {
+        if new > best_schedule.objective(0.2, 1.0).calculate(4.0, 0.2) {
             best_schedule = schedule.clone();
         }
 

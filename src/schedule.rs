@@ -2,6 +2,7 @@ use memoize::memoize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
+use std::hash::Hash;
 use std::iter::repeat_n;
 use tabled::builder::Builder;
 use tabled::settings::{Modify, object::Cell};
@@ -131,6 +132,9 @@ pub struct Schedule<'a> {
 
     mentor_slots: HashMap<&'a Mentor, HashSet<TimeSlot>>,
     group_slots: HashMap<&'a Group<'a>, HashSet<TimeSlot>>,
+
+    slot_load: HashMap<TimeSlot, usize>,
+    mentor_matches: HashMap<&'a Mentor, HashSet<&'a Group<'a>>>,
 }
 impl<'a> Default for Schedule<'a> {
     fn default() -> Self {
@@ -201,6 +205,8 @@ impl<'a> Schedule<'a> {
             interviews: HashMap::new(),
             mentor_slots: HashMap::new(),
             group_slots: HashMap::new(),
+            slot_load: HashMap::new(),
+            mentor_matches: HashMap::new(),
         }
     }
 
@@ -209,6 +215,8 @@ impl<'a> Schedule<'a> {
             interviews: HashMap::new(),
             mentor_slots: mentors.iter().map(|m| (m, HashSet::new())).collect(),
             group_slots: groups.iter().map(|g| (g, HashSet::new())).collect(),
+            slot_load: HashMap::new(),
+            mentor_matches: HashMap::new(), // mentor_matches: mentors.iter().map(|m| (m, HashSet::new())).collect(),
         }
     }
 
@@ -242,32 +250,32 @@ impl<'a> Schedule<'a> {
             return Err(ScheduleError::MentorConflict);
         }
 
-        if self.mentor_slots.get(mentor).unwrap().len() >= MENTOR_MAX_INTERVIEWS {
+        if self.mentor_slots.get(mentor).unwrap().len()
+            >= MENTOR_MAX_INTERVIEWS + (self.interviews.contains_key(&(mentor, group)) as usize)
+        {
             return Err(ScheduleError::MentorOverSubscribed);
         }
 
-        let prev = self.interviews.insert((mentor, group), time);
         // remove previous scheduled time
-        if let Some(t) = prev {
-            self.group_slots.get_mut(&group).unwrap().remove(&t);
-            self.mentor_slots.get_mut(&mentor).unwrap().remove(&t);
-        }
+        let prev = self.unassign(mentor, group);
 
         // schedule new time slot
         self.group_slots.get_mut(&group).unwrap().insert(time);
         self.mentor_slots.get_mut(&mentor).unwrap().insert(time);
+        *self.slot_load.entry(time).or_insert(0) += 1;
+        self.mentor_matches.entry(mentor).or_default().insert(group);
+        self.interviews.insert((mentor, group), time);
 
         Ok(prev)
     }
 
     pub fn unassign(&mut self, mentor: &'a Mentor, group: &'a Group<'a>) -> Option<TimeSlot> {
-        let prev_time = self.interviews.remove(&(mentor, group));
-        if let Some(t) = prev_time {
-            self.group_slots.get_mut(&group).unwrap().remove(&t);
-            self.mentor_slots.get_mut(&mentor).unwrap().remove(&t);
-        }
-
-        prev_time
+        self.interviews.remove(&(mentor, group)).inspect(|t| {
+            self.group_slots.get_mut(&group).unwrap().remove(t);
+            self.mentor_slots.get_mut(&mentor).unwrap().remove(t);
+            *self.slot_load.get_mut(t).unwrap() -= 1;
+            self.mentor_matches.get_mut(&mentor).unwrap().remove(&group);
+        })
     }
 
     pub fn check(&self, mentor: &'a Mentor, group: &'a Group<'a>) -> Option<TimeSlot> {
@@ -282,12 +290,15 @@ impl<'a> Schedule<'a> {
         for grp in self.group_slots.keys() {
             let mut reject_prob = 1.0;
             let mut this_util = 0.0;
-            for (i, ment) in grp.mentor_rank.iter().enumerate() {
-                if self.interviews.contains_key(&(*ment, *grp)) {
-                    let accept = *clearing.get(ment).unwrap_or(&0.0);
-                    this_util += accept * reject_prob * (max_util - harmonic(i));
-                    reject_prob *= 1.0 - accept;
-                }
+            for (i, ment) in grp
+                .mentor_rank
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| self.interviews.contains_key(&(p, grp)))
+            {
+                let accept = *clearing.get(ment).unwrap_or(&0.0);
+                this_util += accept * reject_prob * (max_util - harmonic(i));
+                reject_prob *= 1.0 - accept;
             }
             util += atkinson(this_util, ineq_aversion);
         }
@@ -301,12 +312,8 @@ impl<'a> Schedule<'a> {
     }
 
     fn clearing_probs(&self, base_prob: f64) -> HashMap<&'a Mentor, f64> {
-        let mut mentor_match = HashMap::new();
-        for &(ment, grp) in self.interviews.keys() {
-            mentor_match.entry(ment).or_insert(Vec::new()).push(grp);
-        }
-
-        let mut probs: HashMap<&Mentor, f64> = mentor_match
+        let mut probs: HashMap<&Mentor, f64> = self
+            .mentor_matches
             .iter()
             .map(|(k, v)| {
                 (*k, {
@@ -326,7 +333,7 @@ impl<'a> Schedule<'a> {
                 let mut demand = 0.0;
                 let mut people_demand = 0.0;
 
-                for grp in mentor_match.get(&ment).unwrap() {
+                for grp in self.mentor_matches.get(&ment).unwrap() {
                     let reach: f64 = grp
                         .mentor_rank
                         .iter()
@@ -357,14 +364,10 @@ impl<'a> Schedule<'a> {
     }
 
     fn temporal_entropy(&self) -> f64 {
-        let mut track = HashMap::new();
-        for time in self.interviews.values() {
-            *track.entry(*time).or_insert(0.0) += 1.0;
-        }
-
-        let total: f64 = track.values().sum();
-        track
+        let total: f64 = self.slot_load.values().sum::<usize>() as f64;
+        self.slot_load
             .values()
+            .map(|&s| s as f64)
             .map(|s| -s / total * (s / total).log2())
             .sum()
     }

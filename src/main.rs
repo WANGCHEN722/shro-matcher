@@ -24,6 +24,7 @@ fn main() {
 
     let mut rng = StdRng::seed_from_u64(10);
     let mut best_schedule = schedule.clone();
+    let mut best_score = best_schedule.objective(0.2, 1.0).calculate(0.0, 0.0);
     let max_time = *mentors
         .iter()
         .map(|m| m.available().iter().max().unwrap_or(&0))
@@ -51,14 +52,15 @@ fn main() {
             }
         }
 
-        let prev = old.objective(0.2, 1.0).calculate(4.0, 0.2);
-        let new = schedule.objective(0.2, 1.0).calculate(4.0, 0.2);
-        if new - prev < -threshold {
+        let prev = old.objective(0.2, 1.0).calculate(4.0, 0.25);
+        let new = schedule.objective(0.2, 1.0).calculate(4.0, 0.25);
+        if new - prev > -threshold {
             schedule = old;
         }
 
-        if new > best_schedule.objective(0.2, 1.0).calculate(4.0, 0.2) {
+        if new > best_score {
             best_schedule = schedule.clone();
+            best_score = best_schedule.objective(0.2, 1.0).calculate(4.0, 0.25);
         }
 
         if count % 10000 == 0 {

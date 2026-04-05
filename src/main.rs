@@ -22,9 +22,9 @@ fn main() {
         Group::new("Delta".into(), 3, [&mentors[3], &mentors[0]]),
     ];
 
-    let mut schedule = Schedule::empty_with(&mentors, &groups);
+    let mut schedule = Schedule::empty_with(&mentors, &groups, 4);
 
-    let mut rng = StdRng::seed_from_u64(10);
+    let mut rng = StdRng::seed_from_u64(123);
     let mut best_schedule = schedule.clone();
     let mut best_score = f64::NEG_INFINITY;
     let max_time = *mentors
@@ -65,7 +65,7 @@ fn main() {
             best_score = best_schedule.objective(0.2, 1.0).calculate(4.0, 0.25);
         }
 
-        if count % 10000 == 0 {
+        if count % 100000 == 0 {
             println!("{}", count);
             println!("{}", best_schedule.objective(0.2, 0.0));
             println!("{}", best_schedule);

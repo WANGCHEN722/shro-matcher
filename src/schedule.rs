@@ -7,7 +7,6 @@ use std::iter::repeat_n;
 use tabled::builder::Builder;
 use tabled::settings::{Modify, object::Cell};
 
-const MENTOR_MAX_INTERVIEWS: usize = 2;
 const ITER_TOL: f64 = 1e-8;
 
 type TimeSlot = usize;
@@ -135,11 +134,8 @@ pub struct Schedule<'a> {
 
     slot_load: HashMap<TimeSlot, usize>,
     mentor_matches: HashMap<&'a Mentor, HashSet<&'a Group<'a>>>,
-}
-impl<'a> Default for Schedule<'a> {
-    fn default() -> Self {
-        Self::new()
-    }
+
+    max_interview_per_mentor: usize,
 }
 
 impl fmt::Display for Schedule<'_> {
@@ -200,23 +196,18 @@ fn atkinson(value: f64, ineq: f64) -> f64 {
 }
 
 impl<'a> Schedule<'a> {
-    pub fn new() -> Self {
+    pub fn empty_with(
+        mentors: impl IntoIterator<Item = &'a Mentor>,
+        groups: impl IntoIterator<Item = &'a Group<'a>>,
+        max_interview_per_mentor: usize,
+    ) -> Self {
         Self {
             interviews: HashMap::new(),
-            mentor_slots: HashMap::new(),
-            group_slots: HashMap::new(),
+            mentor_slots: mentors.into_iter().map(|m| (m, HashSet::new())).collect(),
+            group_slots: groups.into_iter().map(|g| (g, HashSet::new())).collect(),
             slot_load: HashMap::new(),
             mentor_matches: HashMap::new(),
-        }
-    }
-
-    pub fn empty_with(mentors: &'a [Mentor], groups: &'a [Group<'a>]) -> Self {
-        Self {
-            interviews: HashMap::new(),
-            mentor_slots: mentors.iter().map(|m| (m, HashSet::new())).collect(),
-            group_slots: groups.iter().map(|g| (g, HashSet::new())).collect(),
-            slot_load: HashMap::new(),
-            mentor_matches: HashMap::new(), // mentor_matches: mentors.iter().map(|m| (m, HashSet::new())).collect(),
+            max_interview_per_mentor,
         }
     }
 
@@ -251,7 +242,8 @@ impl<'a> Schedule<'a> {
         }
 
         if self.mentor_slots.get(mentor).unwrap().len()
-            >= MENTOR_MAX_INTERVIEWS + (self.interviews.contains_key(&(mentor, group)) as usize)
+            >= self.max_interview_per_mentor
+                + (self.interviews.contains_key(&(mentor, group)) as usize)
         {
             return Err(ScheduleError::MentorOverSubscribed);
         }

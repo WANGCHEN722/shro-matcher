@@ -22,14 +22,14 @@ fn main() {
         Group::new("Delta".into(), 3, [&mentors[3], &mentors[0]]),
     ];
 
-    let mut schedule = Schedule::empty_with(&mentors, &groups, 999);
+    let mut schedule = Schedule::empty_with(&mentors, &groups, 2);
 
     let mut rng = StdRng::seed_from_u64(12345);
     let mut best_schedule = schedule.clone();
     let mut best_score = f64::NEG_INFINITY;
 
     for (count, threshold) in (0..10_000_000)
-        .map(|s| 100.0 * (1.0f64 - 1e-6).powi(s))
+        .map(|s| 5.0 * (1.0f64 - 1e-6).powi(s))
         .enumerate()
     {
         // mutate the schedule
@@ -70,8 +70,11 @@ fn main() {
 
         if count % 100000 == 0 {
             println!("{}", count);
+            println!("{}\n", schedule);
             println!("{}", best_schedule.objective(0.2, 0.0));
-            println!("{}", best_schedule);
+            println!("{}\n\n", best_schedule);
         }
     }
+    println!("{}", best_schedule.objective(0.2, 0.0));
+    println!("{}", best_schedule);
 }

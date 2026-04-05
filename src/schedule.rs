@@ -105,7 +105,7 @@ pub struct Objective {
     candidate_welfare: f64,
     entropy: f64,
     std: f64,
-    empty_slots: f64,
+    empty_slots: usize,
     top_slot_welfare: f64,
 }
 
@@ -113,7 +113,7 @@ impl Objective {
     pub fn calculate(&self, top_slot_per_bit: f64, top_slot_per_interview_range: f64) -> f64 {
         self.candidate_welfare + top_slot_per_bit * self.top_slot_welfare * self.entropy
             - top_slot_per_interview_range * self.top_slot_welfare * self.std
-            - self.top_slot_welfare * self.empty_slots
+            - self.top_slot_welfare * self.empty_slots as f64
     }
 }
 
@@ -121,8 +121,8 @@ impl fmt::Display for Objective {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Candidate Utility: {:.3}\nTemporal Entropy: {:.3} bits\nMentor Schedule Range Sum: {:.3} interviews",
-            self.candidate_welfare, self.entropy, self.std
+            "Candidate Utility: {:.3}\nTemporal Entropy: {:.3} bits\nMentor Schedule Range Sum: {:.3} interviews\nEmpty Slots: {}",
+            self.candidate_welfare, self.entropy, self.std, self.empty_slots
         )
     }
 }
@@ -161,7 +161,9 @@ impl fmt::Display for Schedule<'_> {
         let l = init_data.len() - 1;
         build.push_record(init_data);
 
-        for i in self.min()..=self.max() {
+        let (min, max) = self.len();
+
+        for i in min..=max {
             let mut row = vec![format!("{}", i)];
             row.extend(repeat_n(String::new(), l));
             build.push_record(row);
@@ -170,21 +172,14 @@ impl fmt::Display for Schedule<'_> {
         let mut table = build.build();
         for ((ment, grp), time) in &self.interviews {
             table.with(
-                Modify::new(Cell::new(
-                    time + 1 - self.min(),
-                    *grp_ind.get(&ment.name).unwrap(),
-                ))
-                .with(grp.name.clone()),
+                Modify::new(Cell::new(time + 1 - min, *grp_ind.get(&ment.name).unwrap()))
+                    .with(grp.name.clone()),
             );
             table.with(
-                Modify::new(Cell::new(
-                    time + 1 - self.min(),
-                    *grp_ind.get(&grp.name).unwrap(),
-                ))
-                .with(ment.name.clone()),
+                Modify::new(Cell::new(time + 1 - min, *grp_ind.get(&grp.name).unwrap()))
+                    .with(ment.name.clone()),
             );
         }
-
         write!(f, "{}", table)
     }
 }
@@ -211,14 +206,6 @@ impl<'a> Schedule<'a> {
             mentor_matches: HashMap::new(),
             max_interview_per_mentor,
         }
-    }
-
-    pub fn max(&self) -> usize {
-        *self.interviews.values().max().unwrap_or(&0)
-    }
-
-    pub fn min(&self) -> usize {
-        *self.interviews.values().min().unwrap_or(&0)
     }
 
     pub fn assign(
@@ -302,8 +289,21 @@ impl<'a> Schedule<'a> {
             entropy: self.temporal_entropy(),
             std: self.mentors_temporal_range(),
             top_slot_welfare: atkinson(max_util, ineq_aversion),
-            empty_slots: self.slot_load.values().filter(|&&s| s == 0).count() as f64,
+            empty_slots: 1 + self.len().1
+                - self.len().0
+                - self.slot_load.values().filter(|&&s| s != 0).count(),
         }
+    }
+
+    pub fn len(&self) -> (usize, usize) {
+        self.slot_load
+            .iter()
+            .filter(|(_, s)| **s != 0)
+            .fold(None, |p, (&k, _)| {
+                let (min, max) = p.unwrap_or((usize::MAX, 0));
+                Some((min.min(k), max.max(k)))
+            })
+            .unwrap_or((1, 0))
     }
 
     fn clearing_probs(&self, base_prob: f64) -> HashMap<&'a Mentor, f64> {
@@ -362,6 +362,7 @@ impl<'a> Schedule<'a> {
         let total: f64 = self.slot_load.values().sum::<usize>() as f64;
         self.slot_load
             .values()
+            .filter(|&&s| s != 0)
             .map(|&s| s as f64)
             .map(|s| -s / total * (s / total).log2())
             .sum()

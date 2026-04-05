@@ -105,6 +105,7 @@ pub struct Objective {
     candidate_welfare: f64,
     entropy: f64,
     std: f64,
+    empty_slots: f64,
     top_slot_welfare: f64,
 }
 
@@ -112,6 +113,7 @@ impl Objective {
     pub fn calculate(&self, top_slot_per_bit: f64, top_slot_per_interview_range: f64) -> f64 {
         self.candidate_welfare + top_slot_per_bit * self.top_slot_welfare * self.entropy
             - top_slot_per_interview_range * self.top_slot_welfare * self.std
+            - self.top_slot_welfare * self.empty_slots
     }
 }
 
@@ -300,6 +302,7 @@ impl<'a> Schedule<'a> {
             entropy: self.temporal_entropy(),
             std: self.mentors_temporal_range(),
             top_slot_welfare: atkinson(max_util, ineq_aversion),
+            empty_slots: self.slot_load.values().filter(|&&s| s == 0).count() as f64,
         }
     }
 

@@ -5,9 +5,9 @@ use std::fmt;
 use std::hash::Hash;
 use std::iter::repeat_n;
 use tabled::builder::Builder;
-use tabled::settings::{Modify, object::Cell};
+use tabled::settings::{Modify, Style, object::Cell};
 
-const ITER_TOL: f64 = 1e-8;
+const ITER_TOL: f64 = 1e-5;
 
 type TimeSlot = usize;
 
@@ -180,6 +180,7 @@ impl fmt::Display for Schedule<'_> {
                     .with(ment.name.clone()),
             );
         }
+        table.with(Style::re_structured_text());
         write!(f, "{}", table)
     }
 }
@@ -288,10 +289,11 @@ impl<'a> Schedule<'a> {
             candidate_welfare: util,
             entropy: self.temporal_entropy(),
             std: self.mentors_temporal_range(),
-            top_slot_welfare: atkinson(max_util, ineq_aversion),
-            empty_slots: 1 + self.len().1
-                - self.len().0
-                - self.slot_load.values().filter(|&&s| s != 0).count(),
+            top_slot_welfare: atkinson(max_util, ineq_aversion) * base_accept_prob,
+            empty_slots: 0,
+            // empty_slots: 1 + self.len().1
+            //     - self.len().0
+            //     - self.slot_load.values().filter(|&&s| s != 0).count(),
         }
     }
 

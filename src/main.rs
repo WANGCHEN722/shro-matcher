@@ -1,35 +1,124 @@
-use core::f64;
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::BufRead;
+use std::io::{self, BufReader, Write};
+use std::num::ParseIntError;
 
+use anyhow::{Result, anyhow};
 use rand::prelude::*;
 
 mod schedule;
 use schedule::{Group, Mentor, Schedule};
 
-fn main() {
-    let slots: Vec<usize> = (0..10).collect();
+const EARLY_STOP_ITER: usize = 10_000;
 
-    let mentors = [
-        Mentor::new("Alice".into(), &slots, 100, 300),
-        Mentor::new("Bob".into(), &[0, 1, 2], 1, 3),
-        Mentor::new("Charlie".into(), &[0], 3, 4),
-        Mentor::new("Daniel".into(), &slots, 1, 1),
-    ];
+fn input(prompt: &str) -> Result<String> {
+    print!("{}", prompt);
+    io::stdout().flush()?;
+    let mut output = String::new();
+    io::stdin().read_line(&mut output)?;
+    Ok(output.trim_end().into())
+}
 
-    let groups = [
-        Group::new("Alpha".into(), 2, [&mentors[0], &mentors[1], &mentors[2]]),
-        Group::new("Beta".into(), 1, [&mentors[1], &mentors[3]]),
-        Group::new("Gamma".into(), 1, [&mentors[0], &mentors[2]]),
-        Group::new("Delta".into(), 3, [&mentors[3], &mentors[0]]),
-    ];
+fn mentors_from_csv(data: File) -> Result<HashMap<String, Mentor>> {
+    let mut csv = BufReader::new(data);
+    let mut line = String::new();
+    let mut output = HashMap::new();
 
-    let mut schedule = Schedule::empty_with(&mentors, &groups, 2);
+    while csv.read_line(&mut line)? != 0 {
+        let mut data = line.split(',').map(|s| s.trim());
+        let name = data.next().ok_or(anyhow!("Mentor no name"))?.to_string();
+        let slots: Result<Vec<usize>, ParseIntError> = data
+            .next()
+            .ok_or(anyhow!("No time slots"))?
+            .split(";")
+            .map(|s| s.trim().parse())
+            .collect();
 
-    let mut rng = StdRng::seed_from_u64(12345);
+        if output
+            .insert(
+                name.clone(),
+                Mentor::new(
+                    name,
+                    &slots?,
+                    data.next().ok_or(anyhow!("No max groups"))?.parse()?,
+                    data.next().ok_or(anyhow!("No max people"))?.parse()?,
+                ),
+            )
+            .is_some()
+        {
+            return Err(anyhow!("Two mentors with the same name"));
+        }
+        line.clear();
+    }
+
+    Ok(output)
+}
+
+fn groups_from_csv<'a>(
+    data: File,
+    mentor_list: &'a HashMap<String, Mentor>,
+) -> Result<HashMap<String, Group<'a>>> {
+    let mut output = HashMap::new();
+    let mut csv = BufReader::new(data);
+    let mut line = String::new();
+
+    while csv.read_line(&mut line)? != 0 {
+        let mut data = line.split(',').map(|s| s.trim());
+        let name = data.next().ok_or(anyhow!("No name"))?.to_string();
+        let num = data.next().ok_or(anyhow!("No group size"))?.parse()?;
+        let rank: Result<Vec<&Mentor>> = data
+            .next()
+            .ok_or(anyhow!("No mentor rank"))?
+            .split(';')
+            .map(|s| s.trim())
+            .filter(|&s| !s.is_empty())
+            .map(|s| mentor_list.get(s).ok_or(anyhow!("Mentor not found")))
+            .collect();
+
+        if output
+            .insert(name.clone(), Group::new(name, num, rank?))
+            .is_some()
+        {
+            return Err(anyhow!("Two groups with same name"));
+        }
+
+        line.clear();
+    }
+
+    Ok(output)
+}
+
+fn main() -> Result<()> {
+    let mentors = mentors_from_csv(File::open(input("Path to mentors csv: ")?)?)?;
+    let groups = groups_from_csv(File::open(input("Path to groups csv: ")?)?, &mentors)?;
+
+    let mut schedule = Schedule::empty_with(
+        mentors.values(),
+        groups.values(),
+        input("Max Inerviews per Mentor: ")?.parse()?,
+    );
+
+    let mut rng = StdRng::seed_from_u64(input("RNG Seed: ")?.parse()?);
     let mut best_schedule = schedule.clone();
     let mut best_score = f64::NEG_INFINITY;
 
-    for (count, threshold) in (0..10_000_000)
-        .map(|s| 5.0 * (1.0f64 - 1e-6).powi(s))
+    let tol: f64 = input("Max Tolerance: ")?.parse()?;
+    let base_prob: f64 = input("Base Acceptance Probability: ")?.parse()?;
+    let ineq: f64 = input("Inequality Aversion: ")?.parse()?;
+    let tspb: f64 = input("Top Slot Utilities per Bit: ")?.parse()?;
+    let tspir: f64 = input("Top Slot Utility per Mentor Interview Time Range: ")?.parse()?;
+    let mut no_changes = 0;
+
+    let mut log = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open("log.txt")?;
+
+    let _size = mentors.len() * groups.len();
+    for (count, threshold) in (0..1_000_000)
+        .map(|s| tol * (1.0f64 - 1e-5).powi(s))
         .enumerate()
     {
         // mutate the schedule
@@ -37,8 +126,8 @@ fn main() {
         let old = schedule.clone();
 
         while !changed {
-            let ment = mentors.choose(&mut rng).unwrap();
-            let grp = groups.choose(&mut rng).unwrap();
+            let ment = mentors.values().choose(&mut rng).unwrap();
+            let grp = groups.values().choose(&mut rng).unwrap();
 
             changed = if schedule.check(ment, grp).is_some() {
                 schedule.unassign(ment, grp).is_some()
@@ -57,24 +146,44 @@ fn main() {
             }
         }
 
-        let prev = old.objective(0.2, 1.0).calculate(4.0, 0.25);
-        let new = schedule.objective(0.2, 1.0).calculate(4.0, 0.25);
+        let prev = old.objective(base_prob, ineq).calculate(tspb, tspir);
+        let new = schedule.objective(base_prob, ineq).calculate(tspb, tspir);
         if new - prev < -threshold {
             schedule = old;
+            no_changes += 1;
+        } else {
+            no_changes = 0;
         }
 
         if new > best_score {
             best_schedule = schedule.clone();
-            best_score = best_schedule.objective(0.2, 1.0).calculate(4.0, 0.25);
+            best_score = best_schedule
+                .objective(base_prob, ineq)
+                .calculate(tspb, tspir);
         }
 
-        if count % 100000 == 0 {
-            println!("{}", count);
-            println!("{}\n", schedule);
-            println!("{}", best_schedule.objective(0.2, 0.0));
-            println!("{}\n\n", best_schedule);
+        if count % 10000 == 0 {
+            write!(
+                log,
+                "\n\nIteration: {} Temperature: {}\n{}\n{}",
+                count,
+                threshold,
+                best_schedule.objective(base_prob, 0.0),
+                best_schedule
+            )?;
+        }
+
+        if no_changes > EARLY_STOP_ITER {
+            break;
         }
     }
-    println!("{}", best_schedule.objective(0.2, 0.0));
-    println!("{}", best_schedule);
+
+    write!(
+        log,
+        "\n\nBest found\n{}\n{}",
+        best_schedule.objective(base_prob, 0.0),
+        best_schedule
+    )?;
+
+    Ok(())
 }

@@ -115,7 +115,7 @@ fn main() -> Result<()> {
         .write(true)
         .create_new(true)
         .open(format!(
-            "log_{}.txt",
+            "logs/log_{}.txt",
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
         ))?;
 

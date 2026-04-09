@@ -17,6 +17,7 @@ pub struct Mentor {
     available_slots: BTreeSet<TimeSlot>,
     max_groups: usize,
     max_people: usize,
+    recording: bool,
 }
 
 #[memoize]
@@ -34,12 +35,14 @@ impl<'a> Mentor {
         available_slots: impl IntoIterator<Item = &'a TimeSlot>,
         max_groups: usize,
         max_people: usize,
+        recording: bool,
     ) -> Self {
         Self {
             name,
             available_slots: available_slots.into_iter().copied().collect(),
             max_groups,
             max_people,
+            recording,
         }
     }
 
@@ -84,6 +87,7 @@ pub enum ScheduleError {
     MentorUnavailable,
     MentorNotRanked,
     MentorOverSubscribed,
+    RecordingRoomInUse,
 }
 
 impl fmt::Display for ScheduleError {
@@ -94,6 +98,7 @@ impl fmt::Display for ScheduleError {
             Self::MentorUnavailable => "Mentor is not available at this time",
             Self::MentorNotRanked => "Group did not rank this mentor for interview",
             Self::MentorOverSubscribed => "Too many interviews for mentor",
+            Self::RecordingRoomInUse => "Only one recording room available",
         };
         write!(f, "{}", output)
     }
@@ -136,6 +141,8 @@ pub struct Schedule<'a> {
 
     slot_load: HashMap<TimeSlot, usize>,
     mentor_matches: HashMap<&'a Mentor, HashSet<&'a Group<'a>>>,
+
+    recording_occupied: HashMap<TimeSlot, bool>,
 
     max_interview_per_mentor: usize,
 }
@@ -205,6 +212,7 @@ impl<'a> Schedule<'a> {
             group_slots: groups.into_iter().map(|g| (g, HashSet::new())).collect(),
             slot_load: HashMap::new(),
             mentor_matches: HashMap::new(),
+            recording_occupied: HashMap::new(),
             max_interview_per_mentor,
         }
     }
@@ -238,6 +246,10 @@ impl<'a> Schedule<'a> {
             return Err(ScheduleError::MentorOverSubscribed);
         }
 
+        if mentor.recording && *self.recording_occupied.entry(time).or_insert(false) {
+            return Err(ScheduleError::RecordingRoomInUse);
+        }
+
         // remove previous scheduled time
         let prev = self.unassign(mentor, group);
 
@@ -246,6 +258,7 @@ impl<'a> Schedule<'a> {
         self.mentor_slots.get_mut(&mentor).unwrap().insert(time);
         *self.slot_load.entry(time).or_insert(0) += 1;
         self.mentor_matches.entry(mentor).or_default().insert(group);
+        *self.recording_occupied.get_mut(&time).unwrap() = true;
         self.interviews.insert((mentor, group), time);
 
         Ok(prev)
@@ -257,6 +270,9 @@ impl<'a> Schedule<'a> {
             self.mentor_slots.get_mut(&mentor).unwrap().remove(t);
             *self.slot_load.get_mut(t).unwrap() -= 1;
             self.mentor_matches.get_mut(&mentor).unwrap().remove(&group);
+            if mentor.recording {
+                *self.recording_occupied.get_mut(t).unwrap() = false;
+            }
         })
     }
 

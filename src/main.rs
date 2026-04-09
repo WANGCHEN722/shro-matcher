@@ -44,6 +44,10 @@ fn mentors_from_csv(data: File) -> Result<HashMap<String, Mentor>> {
                     &slots?,
                     data.next().ok_or(anyhow!("No max groups"))?.parse()?,
                     data.next().ok_or(anyhow!("No max people"))?.parse()?,
+                    data.next()
+                        .ok_or(anyhow!("Did not indicate recording or not"))?
+                        .to_lowercase()
+                        .parse()?,
                 ),
             )
             .is_some()

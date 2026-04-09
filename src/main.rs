@@ -3,6 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::BufRead;
 use std::io::{self, BufReader, Write};
 use std::num::ParseIntError;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use rand::prelude::*;
@@ -112,9 +113,11 @@ fn main() -> Result<()> {
 
     let mut log = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
-        .open("log.txt")?;
+        .create_new(true)
+        .open(format!(
+            "log_{}.txt",
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
+        ))?;
 
     let _size = mentors.len() * groups.len();
     for (count, threshold) in (0..1_000_000)
@@ -180,7 +183,7 @@ fn main() -> Result<()> {
 
     write!(
         log,
-        "\n\nBest found\n{}\n{}",
+        "\n\nBest found\n{}\n\n{}",
         best_schedule.objective(base_prob, 0.0),
         best_schedule
     )?;

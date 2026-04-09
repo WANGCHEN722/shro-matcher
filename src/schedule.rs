@@ -388,8 +388,9 @@ impl<'a> Schedule<'a> {
 
     fn mentors_temporal_range(&self) -> f64 {
         self.mentor_slots
-            .values()
-            .map(|times| {
+            .iter()
+            .filter(|(m, _)| !m.recording)
+            .map(|(_, times)| {
                 let o = times.iter().fold(None, |opt, &s| {
                     let (max, min) = opt.unwrap_or((0, usize::MAX));
                     Some((max.max(s), min.min(s)))

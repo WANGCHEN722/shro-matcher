@@ -246,7 +246,7 @@ impl<'a> Schedule<'a> {
             return Err(ScheduleError::MentorOverSubscribed);
         }
 
-        if mentor.recording && *self.recording_occupied.entry(time).or_insert(false) {
+        if *self.recording_occupied.entry(time).or_insert(false) && mentor.recording {
             return Err(ScheduleError::RecordingRoomInUse);
         }
 
@@ -258,7 +258,7 @@ impl<'a> Schedule<'a> {
         self.mentor_slots.get_mut(&mentor).unwrap().insert(time);
         *self.slot_load.entry(time).or_insert(0) += 1;
         self.mentor_matches.entry(mentor).or_default().insert(group);
-        *self.recording_occupied.get_mut(&time).unwrap() = true;
+        *self.recording_occupied.get_mut(&time).unwrap() = mentor.recording;
         self.interviews.insert((mentor, group), time);
 
         Ok(prev)

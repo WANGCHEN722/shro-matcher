@@ -258,7 +258,7 @@ impl<'a> Schedule<'a> {
         self.mentor_slots.get_mut(&mentor).unwrap().insert(time);
         *self.slot_load.entry(time).or_insert(0) += 1;
         self.mentor_matches.entry(mentor).or_default().insert(group);
-        *self.recording_occupied.get_mut(&time).unwrap() = mentor.recording;
+        *self.recording_occupied.get_mut(&time).unwrap() |= mentor.recording;
         self.interviews.insert((mentor, group), time);
 
         Ok(prev)
